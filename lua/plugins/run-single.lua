@@ -1,39 +1,71 @@
+local function terminal(argv, binary)
+  vim.cmd("belowright 12new")
+  vim.bo.bufhidden = "wipe"
+  local id = vim.fn.jobstart(argv, {
+    term = true,
+    on_exit = function()
+      if binary then
+        vim.fn.delete(binary)
+      end
+    end,
+  })
+  if id > 0 then
+    vim.cmd.startinsert()
+  end
+end
+
+local function run_python()
+  local python = require("config.python").interpreter() or vim.fn.exepath("python3")
+  if python == "" then
+    python = vim.fn.exepath("python")
+  end
+  if vim.fn.executable(python) ~= 1 then
+    return vim.notify("Select Python with :VenvSelect", vim.log.levels.ERROR)
+  end
+  vim.cmd.write()
+  terminal({ python, vim.api.nvim_buf_get_name(0) })
+end
+
+local function run_c()
+  local c = vim.bo.filetype == "c"
+  local compilers = c and { "clang", "gcc", "cc" } or { "clang++", "g++", "c++" }
+  local compiler = vim.iter(compilers):find(function(name)
+    return vim.fn.executable(name) == 1
+  end)
+  if not compiler then
+    return vim.notify("Install Clang or GCC", vim.log.levels.ERROR)
+  end
+  vim.cmd.write()
+  local file = vim.api.nvim_buf_get_name(0)
+  local binary = vim.fn.tempname() .. (vim.fn.has("win32") == 1 and ".exe" or "")
+  local argv = { compiler, c and "-std=c11" or "-std=c++17", "-Wall", file, "-o", binary }
+  local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+  vim.system(
+    argv,
+    { text = true },
+    vim.schedule_wrap(function(result)
+      if result.code ~= 0 then
+        vim.fn.delete(binary)
+        return vim.notify(result.stderr, vim.log.levels.ERROR)
+      end
+      if vim.api.nvim_get_current_win() ~= win or vim.api.nvim_get_current_buf() ~= buf then
+        vim.fn.delete(binary)
+        return vim.notify("Run cancelled: editor focus changed")
+      end
+      if result.stderr ~= "" then
+        vim.notify(result.stderr, vim.log.levels.WARN)
+      end
+      terminal({ binary }, binary)
+    end)
+  )
+end
+
 return {
   {
     "LazyVim/LazyVim",
     keys = {
-      -- C/C++ 编译 + 运行（自动识别 .c 和 C++）
-      {
-        "<leader>rc",
-        function()
-          vim.cmd("write")
-          local file = vim.fn.expand("%")
-          local ext = vim.fn.expand("%:e")
-          local out = "/tmp/" .. vim.fn.expand("%:t:r")
-
-          local compiler = "/usr/bin/clang++"
-          local std = "-std=c++17"
-          if ext == "c" then
-            compiler = "/usr/bin/clang"
-            std = "-std=c11"
-          end
-
-          vim.cmd("term " .. compiler .. " " .. std .. " -Wall " .. file .. " -o " .. out .. " && " .. out)
-        end,
-        desc = "Compile and run C/C++ file",
-      },
-
-      -- Python 运行（自动使用当前 Conda 环境）
-      {
-        "<leader>rp",
-        function()
-          vim.cmd("write")
-          local venv = vim.env.VIRTUAL_ENV
-          local python = venv and (venv .. "/bin/python") or "python3"
-          vim.cmd("term " .. python .. " " .. vim.fn.expand("%"))
-        end,
-        desc = "Run Python file",
-      },
+      { "<leader>rc", run_c, ft = { "c", "cpp" }, desc = "Compile and run file" },
+      { "<leader>rp", run_python, ft = "python", desc = "Run Python file" },
     },
   },
 }
